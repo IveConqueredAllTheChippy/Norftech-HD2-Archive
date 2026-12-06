@@ -1,0 +1,13 @@
+bin/
+obj/
+*.user
+.vs/
+# Never commit archives, Steam manifests or build lists made from them
+*.manifest
+!app.manifest
+chunks/
+index/
+builds.json
+state.json
+plan.json
+walk.log
