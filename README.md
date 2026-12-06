@@ -95,6 +95,7 @@ TimediversV2 list. Never commit those files.
 
 ## Credits
 
+- Made by [IveConqueredAllTheChippy](https://github.com/IveConqueredAllTheChippy).
 - [SteamKit2](https://github.com/SteamRE/SteamKit) (SteamRE) does all the talking to Steam.
 - [DepotDownloader](https://github.com/SteamRE/DepotDownloader) (SteamRE) showed the way;
   no code is taken from it.
