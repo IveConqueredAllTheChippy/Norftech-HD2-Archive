@@ -102,4 +102,15 @@ TimediversV2 list. Never commit those files.
 - [TimediversV2](https://github.com/leem919/timedivers-manager-v2) (leem919) provides the
   history of builds. If you use its SteamDB features, mind SteamDB's rules on automated access.
 
+## Licence
+
+Copyright (C) 2026 IveConqueredAllTheChippy
+
+BuildArchiver is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software Foundation,
+either version 3 of the License, or (at your option) any later version. In short: if
+you share a changed version, or a program built on this code, you have to share its
+source under the same licence. See LICENSE for the full text and
+THIRD-PARTY-NOTICES.md for the libraries it uses.
+
 Not affiliated with Valve, SteamDB or the game's developers.
