@@ -18,6 +18,7 @@ sealed class MainWindow : Window
     readonly TextBox user = new() { Watermark = "Steam account name" };
     readonly TextBox password = new() { PasswordChar = '•', Watermark = "only needed when not remembered" };
     readonly CheckBox check = new() { Content = "Check Steam for new builds" };
+    readonly CheckBox remember = new() { Content = "Remember me", VerticalAlignment = VerticalAlignment.Center };
     readonly NumericUpDown maxDownloads = new() { Minimum = 1, Maximum = 64, Increment = 1, FormatString = "0", Width = 130 };
     readonly Button buildsButton = new() { Content = "Show builds" };
     readonly Button checkButton = new() { Content = "Check for new builds" };
@@ -41,6 +42,10 @@ sealed class MainWindow : Window
         import.Text = settings.Import;
         user.Text = settings.User;
         check.IsChecked = settings.CheckForNewBuilds;
+        remember.IsChecked = settings.RememberSignIn;
+        ToolTip.SetTip(remember, "Keep the Steam sign-in on this PC so next time needs no password or Steam Guard code.\n" +
+            "Like TimediversV2's option, this keeps a sign-in token from Steam, never the password itself;\n" +
+            "it is encrypted for your Windows user. Untick to forget it.");
         maxDownloads.Value = settings.MaxDownloads;
 
         var form = new Grid
@@ -70,7 +75,7 @@ sealed class MainWindow : Window
         Row(0, "Archive folder", store, browseStore);
         Row(1, "Build list to import", import, browseImport);
         Row(2, "Steam account", user);
-        Row(3, "Password", password);
+        Row(3, "Password", password, remember);
         var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
         options.Children.Add(check);
         options.Children.Add(new TextBlock { Text = "Downloads at once", VerticalAlignment = VerticalAlignment.Center });
@@ -140,6 +145,7 @@ sealed class MainWindow : Window
         User = user.Text?.Trim() ?? "",
         CheckForNewBuilds = check.IsChecked == true,
         MaxDownloads = (int)(maxDownloads.Value ?? 16),
+        RememberSignIn = remember.IsChecked == true,
     };
 
     void SaveSettings()
@@ -148,6 +154,7 @@ sealed class MainWindow : Window
         settings.Import = import.Text ?? "";
         settings.User = user.Text ?? "";
         settings.CheckForNewBuilds = check.IsChecked == true;
+        settings.RememberSignIn = remember.IsChecked == true;
         settings.MaxDownloads = (int)(maxDownloads.Value ?? 16);
         settings.Save();
     }
@@ -212,7 +219,7 @@ sealed class MainWindow : Window
         catch (Exception e)
         {
             status.Text = "Stopped with an error; see the log.";
-            Say($"STOP: {e.Message}");
+            Say($"STOP: {SteamSession.Explain(e)}");
         }
         finally
         {

@@ -23,6 +23,8 @@ public sealed class JobSettings
     public int MaxDownloads { get; set; } = 16;
     public int StopAfter { get; set; }
     public double MinFreeGB { get; set; } = 20;
+    /// <summary>Keep the Steam sign-in (a token, never the password) for the next run.</summary>
+    public bool RememberSignIn { get; set; } = true;
 }
 
 /// <summary>One run: update the build list, then (optionally) archive what is missing.</summary>
@@ -76,7 +78,7 @@ public sealed class ArchiveJob
         var temp = Path.Combine(Path.GetTempPath(), "BuildArchiver-selftest-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
-            await using var steam = new SteamSession(new CredentialStore(), Say);
+            await using var steam = new SteamSession(new CredentialStore(), Say, s.RememberSignIn);
             await steam.LogOnAsync(s.User, getPassword, authenticator, ct);
             var test = ChunkStore.Open(temp);
             var archiver = new Archiver(steam, test, new ArchiverOptions { AppId = s.AppId, MaxDownloads = s.MaxDownloads, SampleChunks = sample, MinFreeGB = 1 });
@@ -127,7 +129,7 @@ public sealed class ArchiveJob
         if (string.IsNullOrWhiteSpace(s.User))
             throw new ArgumentException("No Steam account name given.");
         var list = LoadList();
-        await using var steam = new SteamSession(new CredentialStore(), Say);
+        await using var steam = new SteamSession(new CredentialStore(), Say, s.RememberSignIn);
         await steam.LogOnAsync(s.User, getPassword, authenticator, ct);
 
         if (s.CheckForNewBuilds)

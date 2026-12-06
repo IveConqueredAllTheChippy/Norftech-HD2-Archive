@@ -11,6 +11,7 @@ sealed class Settings
     public string User { get; set; } = "";
     public int MaxDownloads { get; set; } = 16;
     public bool CheckForNewBuilds { get; set; } = true;
+    public bool RememberSignIn { get; set; } = true;
 
     /// <summary>null where the system has no settings folder (then nothing is remembered).</summary>
     static string? PathFor()

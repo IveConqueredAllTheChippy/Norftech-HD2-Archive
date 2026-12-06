@@ -26,6 +26,7 @@ Usage:
   --depots A,B       depots to archive (default 553853,553854)
   --slim-branch B    branch that replaces the main build on the same date (default prod_slim, "" for none)
   --no-titles        do not look up patch titles in the game's Steam news
+  --no-remember      do not keep the Steam sign-in for next time (also forgets a kept one)
 """;
 
 var a = args.ToList();
@@ -66,6 +67,7 @@ try
     bool deep = Flag("--deep");
     if (Flag("--no-check")) s.CheckForNewBuilds = false;
     if (Flag("--no-titles")) s.FetchTitles = false;
+    if (Flag("--no-remember")) s.RememberSignIn = false;
     if (a.Count > 0)
         throw new ArgumentException($"unknown argument {a[0]}");
 
@@ -141,7 +143,7 @@ catch (OperationCanceledException)
 }
 catch (Exception e)
 {
-    Console.Error.WriteLine($"STOP: {e.Message}");
+    Console.Error.WriteLine($"STOP: {SteamSession.Explain(e)}");
     return 1;
 }
 
