@@ -49,9 +49,39 @@ just those into the archive. One sign-in covers the whole run.
 6. **Archive missing builds** checks for new builds, then archives every build the archive
    does not have, oldest first. **Stop** at any time; what is stored is kept, and the next
    start continues where it stopped.
-7. **Self-test**, for an existing archive: downloads the newest archived build's manifests
+7. **Lean download** (see below): a build's cut content only, not the whole build.
+8. **Self-test**, for an existing archive: downloads the newest archived build's manifests
    and 50 random chunks into a temporary folder and checks they are identical to the
    archive. Nothing in the archive changes.
+
+## Lean download: cut content only
+
+A whole build is 20 to 70 GB. Often only a few files of an old build are wanted: content
+that was cut from the game later. **Lean download** fetches only the Steam chunks that hold
+those files, plus what they reference (materials, textures, skeletons, animations...).
+
+- Put `patch-exporter.exe` from
+  [Norftech HD2 Patch Exporter](https://github.com/IveConqueredAllTheChippy/Norftech-HD2-Patch-Exporter)
+  in the same folder as BuildArchiver. It knows the game's archive format; BuildArchiver
+  knows Steam. BuildArchiver starts it and downloads whichever chunks it asks for.
+- **Build**: the build to take files from, as **Show builds** lists it (`2024-02-08`).
+- **Cut content only**: take every file of that build the newest build no longer has.
+  With a **Files** list as well (one `type:hash` or hash per line, or a cut-content list),
+  only the listed cut files. Untick it to take the listed files whether cut or not.
+- **As patch** (optional): also write the files as `9ba626afa44a3aa3.patch_0` (plus
+  `.stream` and `.gpu_resources`) into that folder. BuildArchiver never writes into a game
+  folder; copying a patch anywhere is up to you.
+
+What it costs: finding files needs every archive's table of contents, which sit inside
+Steam chunks of about 1 MB each. For a build with loose archive files that is roughly one
+chunk per archive (about 0.7 GB for 2024-02-08, out of 70 GB). Measuring cut content
+against the newest build also reads the newest build's tables of contents (about 1.6 GB
+for the bundle edition of late 2026). A file list from a cut-content list with **Cut
+content only** unticked skips that second part. The files themselves come on top.
+
+The build's file list goes into the archive and `Show builds` marks the build `lean`.
+The archive then holds only some of the build's chunks: tools that read whole builds
+will miss the rest. A later **Archive missing builds** completes it.
 
 ## Command line (BuildArchiver.Cli.exe)
 
@@ -60,8 +90,20 @@ just those into the archive. One sign-in covers the whole run.
     BuildArchiver.Cli check    --store D:\archive --user STEAMNAME
     BuildArchiver.Cli archive  --store D:\archive --user STEAMNAME [--max-downloads 16] [--stop-after N]
     BuildArchiver.Cli verify   --store D:\archive [--build 2024-02-08] [--deep]
+    BuildArchiver.Cli lean     --store D:\lean --user STEAMNAME --build 2024-02-08 [--list FILE] [--no-cut]
+                               [--patch-out D:\patches --patch 0]
 
 Run `BuildArchiver.Cli help` for all options.
+
+## What it keeps on your PC
+
+- The Steam account name, in `%AppData%\BuildArchiver\settings.json` (the window
+  remembers it) and in the names of the sign-in token files in `%LocalAppData%\BuildArchiver`.
+  The token is encrypted for your Windows user; the password is never kept. Untick
+  **Remember me** to forget the token. Do not share those folders.
+- Build lists are only accepted with well-formed dates, branch names and ids; anything else
+  is left out with a message, so an imported list cannot write files outside the archive.
+  Still, import build lists only from sources you trust.
 
 ## Archive layout
 
@@ -69,7 +111,8 @@ Run `BuildArchiver.Cli help` for all options.
     chunks/<sha[:2]>/<sha>.z | .raw      every distinct chunk once; zlib, or raw when that is not smaller
     manifests/<depot>_<manifest>.manifest   Steam manifests with file names decrypted
     index/<date>[_<hh-mm-ss>]_<branch>.json.gz   one index per build
-    state.json, plan.json, walk.log      progress and log
+    state.json, plan.json, walk.log      progress and log ("lean" in state.json lists lean builds)
+    lean/<build>-files.txt               files a lean download picked
 
 Chunks are named by the SHA-1 of their uncompressed contents, which is checked when they
 are stored. Each index is a JSON object with `date`, `branch`, `title`, `pairs` (depot and

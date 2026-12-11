@@ -29,6 +29,8 @@ public sealed class ChunkStore
     readonly object sync = new();
 
     public List<string> Done { get; } = new();
+    /// <summary>Builds with an index but only some chunks (lean downloads).</summary>
+    public List<string> Lean { get; } = new();
     public long RawBytes { get; private set; }
     public long StoredBytes { get; private set; }
 
@@ -55,11 +57,24 @@ public sealed class ChunkStore
             var state = JsonNode.Parse(File.ReadAllText(s.StatePath))!.AsObject();
             foreach (var d in state["done"]?.AsArray() ?? new JsonArray())
                 s.Done.Add(d!.GetValue<string>());
+            foreach (var d in state["lean"]?.AsArray() ?? new JsonArray())
+                s.Lean.Add(d!.GetValue<string>());
             var stats = state["stats"]?.AsObject();
             s.RawBytes = stats?["raw_bytes"]?.GetValue<long>() ?? 0;
             s.StoredBytes = stats?["stored_bytes"]?.GetValue<long>() ?? 0;
         }
         return s;
+    }
+
+    /// <summary>
+    /// Opens an existing store only to read chunks and indexes by name: does not list its chunks
+    /// (fast on a large archive) and creates nothing. <see cref="Has"/> is not usable on it.
+    /// </summary>
+    public static ChunkStore OpenForReading(string root)
+    {
+        if (!Directory.Exists(Path.Combine(root, "chunks")) || !Directory.Exists(Path.Combine(root, "index")))
+            throw new ArgumentException($"{root} is not a chunk store (no chunks and index folders)");
+        return new ChunkStore(root);
     }
 
     public int ChunkCount { get { lock (sync) return known.Count; } }
@@ -113,14 +128,55 @@ public sealed class ChunkStore
         return File.ReadAllBytes(basePath + ".raw");
     }
 
-    public string ManifestPath(string depot, string manifest) => Path.Combine(ManifestsDir, $"{depot}_{manifest}.manifest");
+    public string ManifestPath(string depot, string manifest)
+    {
+        if (!BuildList.IsValidId(depot, 32) || !BuildList.IsValidId(manifest, 64))
+            throw new ArgumentException($"not a depot/manifest id: {depot}/{manifest}");
+        return Inside(ManifestsDir, $"{depot}_{manifest}.manifest");
+    }
+
+    /// <summary>Joins a file name onto a store folder, refusing anything that would land outside it.</summary>
+    static string Inside(string dir, string name)
+    {
+        var full = Path.GetFullPath(Path.Combine(dir, name));
+        var root = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(root, StringComparison.Ordinal) || Path.GetFileName(full) != name)
+            throw new ArgumentException($"file name {name} would be outside {dir}");
+        return full;
+    }
+
+    /// <summary>The path of a build's index file (checked to be inside the index folder).</summary>
+    public string IndexPath(PlannedBuild build) => Inside(IndexDir, build.IndexFileName);
 
     public bool IsDone(PlannedBuild b) => Done.Contains(b.Key);
 
     /// <summary>Writes the build's index and marks it done.</summary>
     public void FinishBuild(PlannedBuild build, IReadOnlyList<IndexFile> files)
     {
-        var path = Path.Combine(IndexDir, build.IndexFileName);
+        WriteIndex(build, files);
+        if (!Done.Contains(build.Key))
+            Done.Add(build.Key);
+        Lean.Remove(build.Key);
+        SaveState();
+    }
+
+    /// <summary>
+    /// Writes the build's index without marking the build done: a lean download has the whole
+    /// file list but only some of the chunks. A later full archive run still fetches the rest.
+    /// </summary>
+    public void WriteLeanIndex(PlannedBuild build, IReadOnlyList<IndexFile> files)
+    {
+        WriteIndex(build, files);
+        if (!Done.Contains(build.Key) && !Lean.Contains(build.Key))
+            Lean.Add(build.Key);
+        SaveState();
+    }
+
+    public bool IsLean(PlannedBuild b) => Lean.Contains(b.Key);
+
+    void WriteIndex(PlannedBuild build, IReadOnlyList<IndexFile> files)
+    {
+        var path = IndexPath(build);
         var tmp = path + ".tmp";
         using (var f = File.Create(tmp))
         using (var gz = new GZipStream(f, CompressionLevel.Optimal))
@@ -163,9 +219,6 @@ public sealed class ChunkStore
             w.WriteEndObject();
         }
         File.Move(tmp, path, overwrite: true);
-        if (!Done.Contains(build.Key))
-            Done.Add(build.Key);
-        SaveState();
     }
 
     public void SaveState()
@@ -175,6 +228,7 @@ public sealed class ChunkStore
             state = new JsonObject
             {
                 ["done"] = new JsonArray(Done.Select(d => (JsonNode)JsonValue.Create(d)!).ToArray()),
+                ["lean"] = new JsonArray(Lean.Select(d => (JsonNode)JsonValue.Create(d)!).ToArray()),
                 ["stats"] = new JsonObject { ["raw_bytes"] = RawBytes, ["stored_bytes"] = StoredBytes },
             };
         var tmp = StatePath + ".tmp";

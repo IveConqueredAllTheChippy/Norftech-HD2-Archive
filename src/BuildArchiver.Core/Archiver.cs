@@ -177,31 +177,9 @@ public sealed class Archiver
         await Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = opt.MaxDownloads, CancellationToken = ct }, async (item, token) =>
         {
             var (sha, (depot, chunk)) = (item.Key, item.Value);
-            var buffer = ArrayPool<byte>.Shared.Rent((int)chunk.UncompressedLength);
-            try
-            {
-                for (int attempt = 1; ; attempt++)
-                {
-                    var server = cdn.Pick();
-                    try
-                    {
-                        int n = await client.DownloadDepotChunkAsync(depot, chunk, server, buffer, keys[depot], null, null);
-                        CheckAndStore(sha, buffer, n, chunk.UncompressedLength);
-                        Interlocked.Add(ref bytesDone, n);
-                        Interlocked.Increment(ref chunksDone);
-                        return;
-                    }
-                    catch (Exception e) when (e is not OperationCanceledException && attempt < opt.ChunkAttempts)
-                    {
-                        cdn.Failed(server);
-                        await Task.Delay(TimeSpan.FromSeconds(Math.Min(60, 1 << attempt)), token);
-                    }
-                }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
+            int n = await DownloadChunkAsync(cdn, client, depot, chunk, sha, keys[depot], token);
+            Interlocked.Add(ref bytesDone, n);
+            Interlocked.Increment(ref chunksDone);
         });
 
         store.FinishBuild(build, files);
@@ -210,6 +188,124 @@ public sealed class Archiver
         Say($"done: {files.Count:N0} files, {chunksDone:N0} new chunks, {bytesDone / GB:F2} GB new, " +
             $"store now {store.StoredBytes / GB:F1} GB on disk ({store.RawBytes / GB:F1} GB of data). " +
             $"Free: store {FreeGB(store.Root):F0} GB. {watch.Elapsed:hh\\:mm\\:ss}, {bytesDone / Math.Max(1, watch.Elapsed.TotalSeconds) / (1 << 20):F1} MB/s.");
+    }
+
+    /// <summary>
+    /// Opens a lean download: fetches the manifests of the given builds (or reads them from the
+    /// store), writes each build's index without marking it archived, and returns a session that
+    /// downloads single chunks of those builds on request.
+    /// </summary>
+    public async Task<LeanSession> OpenLeanAsync(IReadOnlyList<PlannedBuild> builds, CancellationToken ct)
+    {
+        await steam.EnsureLoggedOnAsync(ct);
+        var cdn = new CdnPool(await steam.Content.GetServersForSteamPipe(steam.CellId, 20), opt.AppId);
+        var client = new SteamKit2.CDN.Client(steam.Client);
+        var chunks = new Dictionary<string, (uint Depot, DepotManifest.ChunkData Chunk)>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var build in builds)
+            {
+                var files = new List<IndexFile>();
+                foreach (var pair in build.Pairs)
+                {
+                    var manifest = await ManifestAsync(build, pair, cdn, client, ct);
+                    files.AddRange(ManifestIndex.Files(manifest));
+                    foreach (var f in manifest.Files!.Where(f => ManifestIndex.IsArchived(f)))
+                        foreach (var c in f.Chunks)
+                            chunks.TryAdd(ManifestIndex.Hex(c.ChunkID), (pair.DepotId, c));
+                }
+                if (store.IsDone(build))
+                    Say($"{build.Date} {build.Branch} is already fully archived in this store.");
+                else
+                {
+                    store.WriteLeanIndex(build, files);
+                    Say($"{build.Date} {build.Branch}: file list written ({files.Count:N0} files); chunks come on request.");
+                }
+            }
+            var keys = new Dictionary<uint, byte[]>();
+            foreach (var depot in chunks.Values.Select(c => c.Depot).Distinct())
+                keys[depot] = await DepotKeyAsync(depot);
+            return new LeanSession(this, cdn, client, chunks, keys);
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Downloads single chunks of the builds a lean download opened.</summary>
+    public sealed class LeanSession : ILeanChunkSource
+    {
+        readonly Archiver a;
+        readonly CdnPool cdn;
+        readonly SteamKit2.CDN.Client client;
+        readonly Dictionary<string, (uint Depot, DepotManifest.ChunkData Chunk)> chunks;
+        readonly Dictionary<uint, byte[]> keys;
+
+        long chunksDownloaded, bytesDownloaded;
+        public long ChunksDownloaded => Interlocked.Read(ref chunksDownloaded);
+        public long BytesDownloaded => Interlocked.Read(ref bytesDownloaded);
+
+        internal LeanSession(Archiver a, CdnPool cdn, SteamKit2.CDN.Client client,
+            Dictionary<string, (uint, DepotManifest.ChunkData)> chunks, Dictionary<uint, byte[]> keys)
+        {
+            this.a = a;
+            this.cdn = cdn;
+            this.client = client;
+            this.chunks = chunks;
+            this.keys = keys;
+        }
+
+        /// <summary>Downloads the listed chunks the store does not have yet (in parallel).</summary>
+        public async Task FetchAsync(IReadOnlyCollection<string> shas, CancellationToken ct)
+        {
+            var todo = new List<(string Sha, uint Depot, DepotManifest.ChunkData Chunk)>();
+            foreach (var sha in shas)
+            {
+                if (a.store.Has(sha))
+                    continue;
+                if (!chunks.TryGetValue(sha, out var c))
+                    throw new InvalidDataException($"chunk {sha} is not in the manifests of the builds being downloaded");
+                todo.Add((sha, c.Depot, c.Chunk));
+            }
+            await Parallel.ForEachAsync(todo, new ParallelOptions { MaxDegreeOfParallelism = a.opt.MaxDownloads, CancellationToken = ct }, async (item, token) =>
+            {
+                var n = await a.DownloadChunkAsync(cdn, client, item.Depot, item.Chunk, item.Sha, keys[item.Depot], token);
+                Interlocked.Add(ref bytesDownloaded, n);
+                Interlocked.Increment(ref chunksDownloaded);
+            });
+        }
+
+        public void Dispose() => client.Dispose();
+    }
+
+    /// <summary>Downloads one chunk (with retries), checks it and stores it. Returns its size.</summary>
+    async Task<int> DownloadChunkAsync(CdnPool cdn, SteamKit2.CDN.Client client, uint depot, DepotManifest.ChunkData chunk, string sha, byte[] key, CancellationToken token)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent((int)chunk.UncompressedLength);
+        try
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                var server = cdn.Pick();
+                try
+                {
+                    int n = await client.DownloadDepotChunkAsync(depot, chunk, server, buffer, key, null, null);
+                    CheckAndStore(sha, buffer, n, chunk.UncompressedLength);
+                    return n;
+                }
+                catch (Exception e) when (e is not OperationCanceledException && attempt < opt.ChunkAttempts)
+                {
+                    cdn.Failed(server);
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(60, 1 << attempt)), token);
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     /// <summary>Stores a downloaded chunk after checking it against its name (the SHA-1 of its contents).</summary>

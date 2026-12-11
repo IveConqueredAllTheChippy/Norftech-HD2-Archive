@@ -13,6 +13,8 @@ Usage:
   BuildArchiver.Cli archive --store DIR --user NAME [--import FILE] [--max-downloads N] [--stop-after N] [--no-check]
   BuildArchiver.Cli verify  --store DIR [--build DATE] [--deep]
   BuildArchiver.Cli selftest --store DIR --user NAME [--import FILE] [--sample N]
+  BuildArchiver.Cli lean    --store DIR --user NAME --build DATE [--list FILE] [--no-cut] [--against DATE]
+                            [--deps full|direct|none] [--patch-out DIR [--patch N | --loose]] [--patch-exporter EXE]
 
   builds   list the builds the store knows and which are archived
   check    sign in and add any new build that is live on Steam to the list
@@ -20,6 +22,13 @@ Usage:
   verify   check archived builds against the store, without Steam (--deep reads every chunk back)
   selftest download the newest archived build's manifests and N random chunks (default 50) from Steam
            into a temporary folder and check they are identical to the store's; changes nothing
+  lean     download only the chunks that hold one build's cut content (files the newest build, or
+           --against, does not have) and everything those files reference, not the whole build.
+           --list FILE narrows it to the listed files (type:hash, a hash, or a cut-content list);
+           --no-cut takes the listed files whether cut or not. --patch-out also writes them as
+           9ba626afa44a3aa3.patch_N (or a plain archive with --loose) for Filediver or modding.
+           Needs patch-exporter.exe (Norftech HD2 Patch Exporter) next to BuildArchiver.
+           The build's file list goes into the store; a later "archive" run fetches the rest.
 
   --import FILE      a TimediversV2 manifests file (manifests\553850.json) to merge into the list
   --app ID           Steam app id (default 553850)
@@ -63,6 +72,18 @@ try
     if (Opt("--max-downloads") is { } md) s.MaxDownloads = int.Parse(md);
     if (Opt("--stop-after") is { } sa) s.StopAfter = int.Parse(sa);
     var build = Opt("--build");
+    var leanSet = new LeanSettings
+    {
+        ListFile = Opt("--list"),
+        Against = Opt("--against") ?? "",
+        Deps = Opt("--deps") ?? "full",
+        PatchOut = Opt("--patch-out"),
+        PatchExporter = Opt("--patch-exporter"),
+        FromStore = Opt("--test-from-store"),
+    };
+    if (Opt("--patch") is { } pn) leanSet.PatchNumber = int.Parse(pn);
+    leanSet.Loose = Flag("--loose");
+    leanSet.Cut = !Flag("--no-cut");
     int sample = int.Parse(Opt("--sample") ?? "50");
     bool deep = Flag("--deep");
     if (Flag("--no-check")) s.CheckForNewBuilds = false;
@@ -80,7 +101,7 @@ try
             var plan = job.Plan(job.LoadList());
             var store = ChunkStore.Open(s.Store);
             foreach (var b in plan)
-                Console.WriteLine($"{(store.IsDone(b) ? "archived" : "missing "),-9} {b.Date,-19} {b.Branch,-10} {b.Title}");
+                Console.WriteLine($"{(store.IsDone(b) ? "archived" : store.IsLean(b) ? "lean" : "missing "),-9} {b.Date,-19} {b.Branch,-10} {b.Title}");
             Console.WriteLine($"{plan.Count} builds, {plan.Count(store.IsDone)} archived. Store holds {store.ChunkCount:N0} chunks.");
             return 0;
         }
@@ -109,6 +130,22 @@ try
                 : await job.RunAsync(command == "archive", ReadPassword, new UserConsoleAuthenticator(), cts.Token);
             return ok ? 0 : 2;
         }
+        case "lean":
+        {
+            leanSet.Build = build ?? throw new ArgumentException("lean needs --build");
+            if (string.IsNullOrWhiteSpace(s.User) && leanSet.FromStore == null)
+                throw new ArgumentException("lean needs --user");
+            using var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true;
+                Console.WriteLine("Stopping... (downloaded chunks are kept; rerun to continue)");
+                cts.Cancel();
+            };
+            var lean = new LeanJob(s, leanSet);
+            lean.Log += m => Console.WriteLine($"{DateTime.Now:HH:mm:ss}  {m}");
+            return await lean.RunAsync(ReadPassword, new UserConsoleAuthenticator(), cts.Token) ? 0 : 2;
+        }
         case "verify":
         {
             var store = ChunkStore.Open(s.Store);
@@ -118,11 +155,17 @@ try
             if (indexes.Count == 0)
                 throw new ArgumentException("no archived build matches");
             int failed = 0;
+            var leanFiles = store.Lean.Select(k => k.Replace("|", "_").Replace(":", "-").Replace(" ", "_") + ".json.gz").ToHashSet(StringComparer.Ordinal);
             foreach (var idx in indexes)
             {
-                var r = Verify.Build(store, idx, deep, msg => Console.WriteLine("    " + msg));
-                Console.WriteLine($"{(r.Missing + r.Bad == 0 ? "OK  " : "FAIL")} {r.Index}: {r.Files:N0} files, {r.Chunks:N0} chunks, {r.Missing} missing, {r.Bad} damaged");
-                if (r.Missing + r.Bad > 0)
+                bool isLean = leanFiles.Contains(Path.GetFileName(idx));
+                // A lean build holds only some chunks: missing ones are expected, damaged ones are not.
+                var r = Verify.Build(store, idx, deep, isLean ? msg => { if (msg.StartsWith("damaged", StringComparison.Ordinal)) Console.WriteLine("    " + msg); } : msg => Console.WriteLine("    " + msg));
+                if (isLean)
+                    Console.WriteLine($"{(r.Bad == 0 ? "LEAN" : "FAIL")} {r.Index}: {r.Files:N0} files, {r.Chunks - r.Missing:N0} of {r.Chunks:N0} chunks here (lean download), {r.Bad} damaged");
+                else
+                    Console.WriteLine($"{(r.Missing + r.Bad == 0 ? "OK  " : "FAIL")} {r.Index}: {r.Files:N0} files, {r.Chunks:N0} chunks, {r.Missing} missing, {r.Bad} damaged");
+                if (r.Bad > 0 || (!isLean && r.Missing > 0))
                     failed++;
             }
             return failed == 0 ? 0 : 1;

@@ -25,6 +25,11 @@ sealed class MainWindow : Window
     readonly Button archiveButton = new() { Content = "Archive missing builds" };
     readonly Button selfTestButton = new() { Content = "Self-test" };
     readonly Button stopButton = new() { Content = "Stop", IsEnabled = false };
+    readonly TextBox leanBuild = new() { Watermark = "build, e.g. 2024-02-08 (Show builds lists them)", Width = 300 };
+    readonly CheckBox leanCut = new() { Content = "Cut content only", IsChecked = true, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBox leanList = new() { Watermark = "optional: only these files (type:hash per line, or a cut-content list)" };
+    readonly TextBox leanPatch = new() { Watermark = "optional: also write them as a patch into this folder (Download as patch)" };
+    readonly Button leanButton = new() { Content = "Lean download" };
     readonly ProgressBar progress = new() { Minimum = 0, Maximum = 1, Height = 18 };
     readonly TextBlock status = new() { Text = "Ready." };
     readonly TextBox log = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas, Menlo, monospace") };
@@ -51,7 +56,7 @@ sealed class MainWindow : Window
         var form = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"),
             ColumnSpacing = 8,
             RowSpacing = 6,
         };
@@ -81,6 +86,31 @@ sealed class MainWindow : Window
         options.Children.Add(new TextBlock { Text = "Downloads at once", VerticalAlignment = VerticalAlignment.Center });
         options.Children.Add(maxDownloads);
         Row(4, "", options);
+        var leanRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+        leanRow.Children.Add(leanBuild);
+        leanRow.Children.Add(leanCut);
+        leanRow.Children.Add(leanButton);
+        ToolTip.SetTip(leanButton, "Download only the Steam chunks that hold this build's cut content (files the newest build\n" +
+            "does not have) and what those files reference, instead of the whole build.\n" +
+            "Needs patch-exporter.exe (Norftech HD2 Patch Exporter) in the same folder as BuildArchiver.");
+        var browseList = new Button { Content = "Browse..." };
+        var browsePatch = new Button { Content = "Browse..." };
+        Row(5, "Lean download", leanRow);
+        Row(6, "Files", leanList, browseList);
+        Row(7, "As patch", leanPatch, browsePatch);
+        browseList.Click += async (_, _) =>
+        {
+            var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "List of files" });
+            if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } p)
+                leanList.Text = p;
+        };
+        browsePatch.Click += async (_, _) =>
+        {
+            var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Folder for the patch (never the game folder)" });
+            if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } p)
+                leanPatch.Text = p;
+        };
+        leanButton.Click += async (_, _) => await RunLean();
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var b in new[] { buildsButton, checkButton, archiveButton, selfTestButton, stopButton })
@@ -172,7 +202,7 @@ sealed class MainWindow : Window
             import.Text = ""; // imported once; the archive keeps its own list
             var st = ChunkStore.Open(s.Store);
             foreach (var b in plan)
-                Say($"  {(st.IsDone(b) ? "archived" : "missing "),-9} {b.Date,-19} {b.Branch,-10} {b.Title}");
+                Say($"  {(st.IsDone(b) ? "archived" : st.IsLean(b) ? "lean" : "missing "),-9} {b.Date,-19} {b.Branch,-10} {b.Title}");
             Say($"{plan.Count} builds, {plan.Count(st.IsDone)} archived. Archive holds {st.ChunkCount:N0} chunks.");
             SaveSettings();
         }
@@ -229,12 +259,55 @@ sealed class MainWindow : Window
         }
     }
 
+    async Task RunLean()
+    {
+        var s = Job();
+        SaveSettings();
+        var l = new LeanSettings
+        {
+            Build = leanBuild.Text?.Trim() ?? "",
+            Cut = leanCut.IsChecked == true,
+            ListFile = string.IsNullOrWhiteSpace(leanList.Text) ? null : leanList.Text.Trim(),
+            PatchOut = string.IsNullOrWhiteSpace(leanPatch.Text) ? null : leanPatch.Text.Trim(),
+        };
+        var job = new LeanJob(s, l);
+        job.Log += Say;
+        job.Progress += (chunks, bytes) => Dispatcher.UIThread.Post(() =>
+            status.Text = $"Lean download: {chunks:N0} chunks, {bytes / 1048576.0:F1} MiB downloaded");
+        running = new CancellationTokenSource();
+        SetBusy(true);
+        progress.IsIndeterminate = true;
+        var pw = password.Text ?? "";
+        try
+        {
+            bool ok = await Task.Run(() => job.RunAsync(() => Need(pw), new GuardPrompt(this), running.Token));
+            status.Text = ok ? "Lean download finished." : "Stopped; see the log.";
+        }
+        catch (OperationCanceledException)
+        {
+            status.Text = "Stopped. Downloaded chunks are kept; start again to continue.";
+            Say("Stopped.");
+        }
+        catch (Exception e)
+        {
+            status.Text = "Stopped with an error; see the log.";
+            Say($"STOP: {SteamSession.Explain(e)}");
+        }
+        finally
+        {
+            progress.IsIndeterminate = false;
+            password.Text = "";
+            running = null;
+            SetBusy(false);
+        }
+    }
+
     static string Need(string pw) =>
         pw != "" ? pw : throw new ArgumentException("Steam needs your password this time: enter it and start again.");
 
     void SetBusy(bool busy)
     {
-        foreach (var b in new[] { buildsButton, checkButton, archiveButton, selfTestButton })
+        foreach (var b in new[] { buildsButton, checkButton, archiveButton, selfTestButton, leanButton })
             b.IsEnabled = !busy;
         stopButton.IsEnabled = busy;
     }

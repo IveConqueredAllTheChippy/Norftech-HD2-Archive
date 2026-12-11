@@ -1,7 +1,11 @@
 <Project>
   <!-- Pin every package, indirect ones included: restore writes packages.lock.json per project,
-       and a locked restore (dotnet restore -locked-mode) fails if anything would change. -->
+       and a locked restore (dotnet restore -locked-mode) fails if anything would change.
+       The lock files are made by a plain restore (build and test). A single-file publish adds
+       the ILLink tasks package and rewrites them: do not commit that change. -->
   <PropertyGroup>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- The targets releases are published for, so their runtime packages are in the lock files too. -->
+    <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
   </PropertyGroup>
 </Project>

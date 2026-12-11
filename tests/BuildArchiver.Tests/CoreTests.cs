@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -180,5 +181,92 @@ public class FixtureListTests
             Assert.Equal(walked[i]!["title"]!.GetValue<string>(), plan[i].Title);
             Assert.Equal(walked[i]!["pairs"]!.AsArray().Select(p => $"{p![0]}:{p[1]}"), plan[i].Pairs.Select(p => $"{p.Depot}:{p.Manifest}"));
         }
+    }
+}
+
+public class SafetyAndLeanTests
+{
+    static readonly string[] Depots = { "553853", "553854" };
+
+    static BuildList Parse(string json) => BuildList.Parse(new MemoryStream(Encoding.UTF8.GetBytes(json)));
+
+    [Fact]
+    public void PlanRejectsDatesBranchesAndIdsThatWouldBecomeBadFileNames()
+    {
+        var list = Parse("""
+        {
+          "None": {
+            "2024-02-08": {"553853": "3"},
+            "../../evil": {"553853": "4"},
+            "2024-02-09/x": {"553853": "5"},
+            "2024-02-10": {"553853": "12ab"},
+            "2024-02-11": {"553853": "../6"},
+            "2024-02-12 10:00:00": {"553853": "7"}
+          },
+          "prod_slim": { "2024-02-08": {"553853": "8"} },
+          "../up": { "2024-02-12 10:00:00": {"553853": "9"} }
+        }
+        """);
+        var plan = list.Plan(Depots, new HashSet<string>(), "prod_slim", out var rejected);
+        Assert.Equal(new[] { "2024-02-08|prod_slim", "2024-02-12 10:00:00|None" }, plan.Select(p => p.Key));
+        Assert.Equal(4, rejected.Count);
+        var bad = list.Plan(Depots, new HashSet<string>(), "../up", out var rejected2);
+        Assert.DoesNotContain(bad, p => p.Branch == "../up");
+        Assert.Contains("../up 2024-02-12 10:00:00", rejected2);
+    }
+
+    [Fact]
+    public void StorePathsStayInsideTheStore()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ba-test-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var store = ChunkStore.Open(dir);
+            Assert.Throws<ArgumentException>(() => store.ManifestPath("553853", "../1"));
+            Assert.Throws<ArgumentException>(() => store.ManifestPath("55a", "1"));
+            var evil = new PlannedBuild("../../x", "None", "", new[] { new DepotManifestId("553853", "1") });
+            Assert.Throws<ArgumentException>(() => store.IndexPath(evil));
+            Assert.Throws<ArgumentException>(() => store.FinishBuild(evil, Array.Empty<IndexFile>()));
+            Assert.False(File.Exists(Path.Combine(dir, "x_None.json.gz")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void LeanBuildsAreNotMarkedArchived()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "ba-test-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var store = ChunkStore.Open(dir);
+            var b = new PlannedBuild("2024-02-08", "None", "launch", new[] { new DepotManifestId("553853", "1") });
+            store.WriteLeanIndex(b, new[] { new IndexFile("data/x", 3, 0, "", new[] { new IndexChunk(new string('a', 40), 0, 3) }) });
+            Assert.True(File.Exists(Path.Combine(dir, "index", "2024-02-08_None.json.gz")));
+            var again = ChunkStore.Open(dir);
+            Assert.True(again.IsLean(b));
+            Assert.False(again.IsDone(b));
+            again.FinishBuild(b, Array.Empty<IndexFile>());
+            var third = ChunkStore.Open(dir);
+            Assert.True(third.IsDone(b));
+            Assert.False(third.IsLean(b));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void LeanFindsBuildsByLabel()
+    {
+        var plan = new List<PlannedBuild>
+        {
+            new("2024-02-08", "None", "", Array.Empty<DepotManifestId>()),
+            new("2024-02-09", "None", "", Array.Empty<DepotManifestId>()),
+            new("2025-12-02", "prod_slim", "", Array.Empty<DepotManifestId>()),
+        };
+        Assert.Equal("2024-02-08", LeanJob.Find(plan, "2024-02-08").Date);
+        Assert.Equal("prod_slim", LeanJob.Find(plan, "2025-12").Branch);
+        Assert.Equal("prod_slim", LeanJob.Find(plan, "2025-12-02 prod_slim").Branch);
+        Assert.Equal("2025-12-02 prod_slim", LeanJob.Label(plan[2]));
+        Assert.Throws<ArgumentException>(() => LeanJob.Find(plan, "2024-02"));
+        Assert.Throws<ArgumentException>(() => LeanJob.Find(plan, "2023"));
     }
 }

@@ -2,12 +2,6 @@
   "version": 1,
   "dependencies": {
     "net8.0": {
-      "Microsoft.NET.ILLink.Tasks": {
-        "type": "Direct",
-        "requested": "[8.0.34, )",
-        "resolved": "8.0.34",
-        "contentHash": "AoMGwI/388svzARQ2NYC25vFOQGcf13FgQWv61TwPAdPUMOejXpQxBQHrQpXfqM7vqxxj1E3SAkX/OkE2cuChw=="
-      },
       "protobuf-net": {
         "type": "Transitive",
         "resolved": "3.4.30",
@@ -54,6 +48,7 @@
         }
       }
     },
-    "net8.0/linux-x64": {}
+    "net8.0/linux-x64": {},
+    "net8.0/win-x64": {}
   }
 }
