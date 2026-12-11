@@ -155,7 +155,7 @@ try
             if (indexes.Count == 0)
                 throw new ArgumentException("no archived build matches");
             int failed = 0;
-            var leanFiles = store.Lean.Select(k => k.Replace("|", "_").Replace(":", "-").Replace(" ", "_") + ".json.gz").ToHashSet(StringComparer.Ordinal);
+            var leanFiles = store.Lean.Select(PlannedBuild.IndexFileNameFor).ToHashSet(StringComparer.Ordinal);
             foreach (var idx in indexes)
             {
                 bool isLean = leanFiles.Contains(Path.GetFileName(idx));

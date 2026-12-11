@@ -152,7 +152,10 @@ public sealed record PlannedBuild(string Date, string Branch, string Title, IRea
     public string Key => $"{Date}|{Branch}";
 
     /// <summary>The build's index file name in the store.</summary>
-    public string IndexFileName => Key.Replace("|", "_").Replace(":", "-").Replace(" ", "_") + ".json.gz";
+    public string IndexFileName => IndexFileNameFor(Key);
+
+    /// <summary>The index file name for a build key ("date|branch").</summary>
+    public static string IndexFileNameFor(string key) => key.Replace("|", "_").Replace(":", "-").Replace(" ", "_") + ".json.gz";
 
     /// <summary>The branch name Steam uses ("public" for the main branch).</summary>
     public string SteamBranch => Branch == BuildList.MainBranch ? "public" : Branch;
