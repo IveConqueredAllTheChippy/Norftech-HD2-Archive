@@ -1,0 +1,7 @@
+<Project>
+  <!-- Pin every package, indirect ones included: restore writes packages.lock.json per project,
+       and a locked restore (dotnet restore -locked-mode) fails if anything would change. -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>

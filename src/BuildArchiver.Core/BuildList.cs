@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace BuildArchiver.Core;
 
@@ -91,8 +92,17 @@ public sealed class BuildList
     /// <paramref name="slimBranch"/> has a build on the same date, that one is taken instead.
     /// The same rules as the original archive walk, so existing stores continue seamlessly.
     /// </summary>
-    public List<PlannedBuild> Plan(IReadOnlyList<string> depots, ISet<string> skipDates, string? slimBranch)
+    public List<PlannedBuild> Plan(IReadOnlyList<string> depots, ISet<string> skipDates, string? slimBranch) =>
+        Plan(depots, skipDates, slimBranch, out _);
+
+    /// <summary>
+    /// As <see cref="Plan(IReadOnlyList{string}, ISet{string}, string?)"/>; entries whose date, branch,
+    /// depot or manifest id is not well formed are left out and listed in <paramref name="rejected"/>
+    /// (they would otherwise become file names in the store).
+    /// </summary>
+    public List<PlannedBuild> Plan(IReadOnlyList<string> depots, ISet<string> skipDates, string? slimBranch, out List<string> rejected)
     {
+        rejected = new List<string>();
         var slim = slimBranch != null ? Builds(slimBranch) : new Dictionary<string, SortedDictionary<string, string>>();
         var plan = new List<PlannedBuild>();
         foreach (var (date, mainEntry) in Builds(MainBranch))
@@ -105,10 +115,29 @@ public sealed class BuildList
             var pairs = depots.Where(entry.ContainsKey).Select(d => new DepotManifestId(d, entry[d])).ToList();
             if (pairs.Count == 0)
                 continue;
+            if (!IsValidDate(date) || !IsValidBranch(branch) || pairs.Any(p => !IsValidId(p.Depot, 32) || !IsValidId(p.Manifest, 64)))
+            {
+                rejected.Add($"{branch} {date}");
+                continue;
+            }
             plan.Add(new PlannedBuild(date, branch, entry.GetValueOrDefault(TitleKey, ""), pairs));
         }
         return plan;
     }
+
+    static readonly Regex DateRe = new(@"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$", RegexOptions.CultureInvariant);
+    static readonly Regex BranchRe = new(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$", RegexOptions.CultureInvariant);
+
+    /// <summary>A build date as the list writes it: yyyy-MM-dd, optionally followed by " HH:mm" or " HH:mm:ss".</summary>
+    public static bool IsValidDate(string date) => DateRe.IsMatch(date);
+
+    /// <summary>A Steam branch name: letters, digits, '_', '.', '-', not starting with '.' or '-'.</summary>
+    public static bool IsValidBranch(string branch) => BranchRe.IsMatch(branch) && !branch.Contains("..");
+
+    /// <summary>A depot or manifest id: a decimal number that fits the given width.</summary>
+    public static bool IsValidId(string id, int bits) =>
+        id.Length > 0 && id.All(char.IsAsciiDigit) &&
+        (bits == 32 ? uint.TryParse(id, out _) : ulong.TryParse(id, out _));
 }
 
 public sealed record DepotManifestId(string Depot, string Manifest)

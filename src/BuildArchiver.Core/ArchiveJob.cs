@@ -63,7 +63,13 @@ public sealed class ArchiveJob
         return list;
     }
 
-    public List<PlannedBuild> Plan(BuildList list) => list.Plan(s.Depots, s.SkipDates, s.SlimBranch);
+    public List<PlannedBuild> Plan(BuildList list)
+    {
+        var plan = list.Plan(s.Depots, s.SkipDates, s.SlimBranch, out var rejected);
+        foreach (var r in rejected)
+            Say($"Left out build {r}: its date, branch or a depot/manifest id is not well formed.");
+        return plan;
+    }
 
     /// <summary>
     /// Self-test against an existing store: downloads the newest archived build's manifests and
