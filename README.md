@@ -136,6 +136,10 @@ Two tests compare against a real archive and only run when `BA_FIXTURES` points 
 folder with copies of such an archive's `manifests/`, `index/`, `plan.json` and the
 TimediversV2 list. Never commit those files.
 
+## Support Norftech
+If you like my work, consider supporting me on [Ko-fi](https://ko-fi.com/fatchippyman).
+Every donation goes straight to Norftech R&D (mostly chippy teas). Up the Norf.
+
 ## Credits
 
 - Made by [IveConqueredAllTheChippy](https://github.com/IveConqueredAllTheChippy).
