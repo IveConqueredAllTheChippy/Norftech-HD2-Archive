@@ -5,6 +5,8 @@ name: Upload to Nexus Mods
 #   secret   NEXUS_API_KEY   (https://www.nexusmods.com/settings/api-keys)
 #   variable NEXUS_FILE_ID   (Nexus file id: Files tab > Advanced, or Manage Files > edit)
 #   variable NEXUS_MOD_ID    (optional: the number in the page's address, for the changelog link)
+#   variable NEXUS_COMPANION_FILE_ID (optional: the companion-mode optional file on the Filediver page;
+#            gets BuildArchiver-Cli-windows.zip, leaves the Filediver page's own version alone)
 # Runs when a release is published (drafts and pre-releases are skipped) or by hand from the Actions tab.
 on:
   release:
@@ -25,7 +27,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      ASSET: 'BuildArchiver-Cli-windows.zip'
+      ASSET: 'BuildArchiver-windows.zip'
     steps:
       - name: Download the release file
         id: get
@@ -48,8 +50,28 @@ jobs:
           mod_id: ${{ vars.NEXUS_MOD_ID }}
           filename: ${{ steps.get.outputs.file }}
           version: ${{ steps.get.outputs.version }}
-          display_name: 'BuildArchiver command line + Patch Exporter'
-          description: 'BuildArchiver.Cli.exe with patch-exporter.exe for lean cut content downloads. Windows 64-bit.'
+          display_name: 'BuildArchiver (window + command line + Patch Exporter)'
+          description: 'BuildArchiver.exe (window), BuildArchiver.Cli.exe and patch-exporter.exe for lean cut content downloads. Windows 64-bit.'
           changelog: "${{ vars.NEXUS_MOD_ID != '' && format('Release notes: {0}/{1}/releases/tag/{2}', github.server_url, github.repository, env.TAG) || '' }}"
           archive_existing_version: true
           update_mod_version: true
+      - name: Download the companion file
+        id: companion
+        if: ${{ vars.NEXUS_COMPANION_FILE_ID != '' }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'BuildArchiver-Cli-windows.zip' -D companion --clobber
+          echo "file=companion/BuildArchiver-Cli-windows.zip" >> "$GITHUB_OUTPUT"
+          echo "version=$(echo "$TAG" | sed -E 's/^.*_v//')" >> "$GITHUB_OUTPUT"
+      - name: Upload the companion file to the Filediver page
+        if: ${{ vars.NEXUS_COMPANION_FILE_ID != '' }}
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUS_API_KEY }}
+          file_id: ${{ vars.NEXUS_COMPANION_FILE_ID }}
+          filename: ${{ steps.companion.outputs.file }}
+          version: ${{ steps.companion.outputs.version }}
+          display_name: 'Companion mode: BuildArchiver.Cli + Patch Exporter'
+          description: 'Unzip next to filediver-gui-windows.exe for cut content downloads (Tools menu). BuildArchiver.Cli.exe + patch-exporter.exe.'
+          category: optional
+          archive_existing_version: true
+          update_mod_version: false
