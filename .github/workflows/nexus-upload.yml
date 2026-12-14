@@ -71,7 +71,7 @@ jobs:
           filename: ${{ steps.companion.outputs.file }}
           version: ${{ steps.companion.outputs.version }}
           display_name: 'Companion mode: BuildArchiver.Cli + Patch Exporter'
-          description: 'Unzip next to filediver-gui-windows.exe for cut content downloads (Tools menu). BuildArchiver.Cli.exe + patch-exporter.exe.'
+          description: 'Put BuildArchiver.Cli.exe and patch-exporter.exe from it next to filediver-gui-windows.exe for cut content downloads (Tools menu).'
           category: optional
           archive_existing_version: true
           update_mod_version: false
