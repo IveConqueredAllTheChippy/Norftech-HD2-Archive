@@ -6,15 +6,18 @@ name: Upload to Nexus Mods
 # Main file 77286; the variables NEXUS_MOD_ID / NEXUS_FILE_ID override the ids.
 # BuildArchiver-Cli-windows.zip also goes to the companion-mode optional file on the Filediver page
 # (mods/19703, file 77284; variable NEXUS_COMPANION_FILE_ID overrides), leaving that page's version alone.
-# Runs when a release is published (drafts and pre-releases are skipped) or by hand from the Actions tab.
+# Runs when a release is published (drafts and pre-releases are skipped) or by hand from the Actions tab
+# (Run workflow; leave the tag blank for the latest release).
+# A published release runs this file as it is IN THE TAGGED COMMIT: tag a commit that already has it.
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to upload
-        required: true
+        description: Release tag to upload (blank = latest release)
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -33,6 +36,11 @@ jobs:
         id: get
         if: ${{ env.NEXUS_API_KEY_SET == 'true' }}
         run: |
+          if [ -z "$TAG" ]; then
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            echo "TAG=$TAG" >> "$GITHUB_ENV"
+          fi
+          echo "Release: $TAG"
           # Files attached by hand can land a little after the release is published: wait up to 10 minutes.
           for i in $(seq 1 20); do
             if gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$ASSET" -D upload --clobber 2>/dev/null \
