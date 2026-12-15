@@ -33,7 +33,7 @@ public sealed class LeanSizes
         {
             return Load(p);
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or FormatException)
+        catch (Exception e) when (e is IOException or InvalidDataException or FormatException or OverflowException or UnauthorizedAccessException or IndexOutOfRangeException or ArgumentException)
         {
             return null;
         }

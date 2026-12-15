@@ -76,7 +76,7 @@ public sealed class StoreChunkSource : ILeanChunkSource
 public sealed class LeanSettings
 {
     /// <summary>The build to take files from, as the build list shows it ("2024-02-08", "2025-12-02 prod_slim").
-    /// Blank or "all": the cut content of every build of the list, one after another (see <see cref="LeanJob.IsAll"/>).</summary>
+    /// "all": the cut content of every build of the list, one after another (see <see cref="LeanJob.IsAll"/>).</summary>
     public string Build { get; set; } = "";
     /// <summary>Take the build's cut content: every file the <see cref="Against"/> build does not have.</summary>
     public bool Cut { get; set; } = true;
@@ -127,8 +127,8 @@ public sealed class LeanJob
     /// <summary>The build label patch-exporter uses for a planned build.</summary>
     public static string Label(PlannedBuild b) => b.Branch == BuildList.MainBranch ? b.Date : $"{b.Date} {b.Branch}";
 
-    /// <summary>Whether a build box means every build: blank or "all".</summary>
-    public static bool IsAll(string? build) => string.IsNullOrWhiteSpace(build) || build.Trim().Equals("all", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether a build box means every build: "all" (blank is an error, so an empty box never starts every build).</summary>
+    public static bool IsAll(string? build) => build != null && build.Trim().Equals("all", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Finds one build of the plan by its label or the start of it ("2024-02-08", "2025-12").</summary>
     public static PlannedBuild Find(IReadOnlyList<PlannedBuild> plan, string want)
@@ -171,6 +171,8 @@ public sealed class LeanJob
     {
         if (string.IsNullOrWhiteSpace(s.Store))
             throw new ArgumentException("No store folder given.");
+        if (string.IsNullOrWhiteSpace(l.Build))
+            throw new ArgumentException("No build given: type a build (as Show builds lists it), or all for every build.");
         bool all = IsAll(l.Build);
         if (all && !l.Cut)
             throw new ArgumentException("All builds takes each build's cut content: tick \"Cut content only\" or name one build.");
@@ -192,7 +194,11 @@ public sealed class LeanJob
             against = string.IsNullOrWhiteSpace(l.Against) ? plan[^1] : Find(plan, l.Against);
         List<PlannedBuild> targets;
         if (all)
-            targets = plan.Where(b => b.Key != against!.Key).ToList();
+        {
+            // only builds older than the one cut content is measured against
+            int ai = plan.FindIndex(b => b.Key == against!.Key);
+            targets = plan.Take(Math.Max(ai, 0)).ToList();
+        }
         else
         {
             var one = Find(plan, l.Build);
@@ -265,8 +271,29 @@ public sealed class LeanJob
             var extra = File.Exists(ids)
                 ? new List<string> { "-against-ids", ids, "-empty-ok" }
                 : new List<string> { "-against-ids-out", ids, "-empty-ok" };
-            if (!await RunWithAsync(store, exporter, b, against, extra, lean, ct))
+            bool writesIds = !File.Exists(ids);
+            bool ok;
+            try
+            {
+                ok = await RunWithAsync(store, exporter, b, against, extra, lean, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                if (writesIds)
+                    File.Delete(ids); // may be half written
+                throw;
+            }
+            catch (Exception e)
+            {
+                Say($"{Label(b)} failed: {e.Message}");
+                ok = false;
+            }
+            if (!ok)
+            {
                 failed.Add(Label(b));
+                if (writesIds && File.Exists(ids))
+                    File.Delete(ids); // may be half written: the next build writes it again
+            }
         }
         Say($"All builds done in {watch.Elapsed:hh\\:mm\\:ss}: downloaded {lean.ChunksDownloaded:N0} chunks, {lean.BytesDownloaded / 1048576.0:F1} MiB; " +
             $"{targets.Count - failed.Count} of {targets.Count} builds." + (failed.Count > 0 ? $" Failed: {string.Join(", ", failed)} (run again to retry them)." : ""));

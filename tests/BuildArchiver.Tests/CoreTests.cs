@@ -271,11 +271,11 @@ public class SafetyAndLeanTests
     }
 
     [Fact]
-    public void BlankOrAllMeansEveryBuild()
+    public void OnlyAllMeansEveryBuild()
     {
-        Assert.True(LeanJob.IsAll(""));
-        Assert.True(LeanJob.IsAll("  "));
-        Assert.True(LeanJob.IsAll(null));
+        Assert.False(LeanJob.IsAll(""));
+        Assert.False(LeanJob.IsAll("  "));
+        Assert.False(LeanJob.IsAll(null));
         Assert.True(LeanJob.IsAll("ALL"));
         Assert.False(LeanJob.IsAll("2024-02-08"));
     }

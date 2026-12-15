@@ -65,7 +65,8 @@ those files, plus what they reference (materials, textures, skeletons, animation
   in the same folder as BuildArchiver. It knows the game's archive format; BuildArchiver
   knows Steam. BuildArchiver starts it and downloads whichever chunks it asks for.
 - **Build**: the build to take files from, as **Show builds** lists it (`2024-02-08`).
-  Leave it blank (or type `all`) for **every build's** cut content in one run: one sign-in,
+  Type `all` for **every build's** cut content in one run (every build older than the one it is
+  measured against): one sign-in,
   oldest build first, the newest build's tables of contents read only once (its file list is
   kept as `lean/files-of-<build>.ids.gz`, so a later run skips them too). A build that fails
   is reported and the rest go on; run again to retry. Not with **As patch**.

@@ -25,7 +25,7 @@ sealed class MainWindow : Window
     readonly Button archiveButton = new() { Content = "Archive missing builds" };
     readonly Button selfTestButton = new() { Content = "Self-test" };
     readonly Button stopButton = new() { Content = "Stop", IsEnabled = false };
-    readonly TextBox leanBuild = new() { Watermark = "build, e.g. 2024-02-08; blank or all = every build", Width = 300 };
+    readonly TextBox leanBuild = new() { Watermark = "build, e.g. 2024-02-08; all = every build", Width = 300 };
     readonly TextBlock leanEstimate = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     readonly LeanSizes? leanSizes = LeanSizes.LoadShipped();
     readonly CheckBox leanCut = new() { Content = "Cut content only", IsChecked = true, VerticalAlignment = VerticalAlignment.Center };
@@ -94,7 +94,7 @@ sealed class MainWindow : Window
         leanRow.Children.Add(leanButton);
         ToolTip.SetTip(leanButton, "Download only the Steam chunks that hold this build's cut content (files the newest build\n" +
             "does not have) and what those files reference, instead of the whole build.\n" +
-            "Blank or \"all\": every build's cut content in one run (the newest build's tables of contents are read once).\n" +
+            "\"all\": every build's cut content in one run (the newest build's tables of contents are read once).\n" +
             "Needs patch-exporter.exe (Norftech HD2 Patch Exporter) in the same folder as BuildArchiver.");
         var browseList = new Button { Content = "Browse..." };
         var browsePatch = new Button { Content = "Browse..." };
