@@ -25,7 +25,9 @@ sealed class MainWindow : Window
     readonly Button archiveButton = new() { Content = "Archive missing builds" };
     readonly Button selfTestButton = new() { Content = "Self-test" };
     readonly Button stopButton = new() { Content = "Stop", IsEnabled = false };
-    readonly TextBox leanBuild = new() { Watermark = "build, e.g. 2024-02-08 (Show builds lists them)", Width = 300 };
+    readonly TextBox leanBuild = new() { Watermark = "build, e.g. 2024-02-08; blank or all = every build", Width = 300 };
+    readonly TextBlock leanEstimate = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    readonly LeanSizes? leanSizes = LeanSizes.LoadShipped();
     readonly CheckBox leanCut = new() { Content = "Cut content only", IsChecked = true, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBox leanList = new() { Watermark = "optional: only these files (type:hash per line, or a cut-content list)" };
     readonly TextBox leanPatch = new() { Watermark = "optional: also write them as a patch into this folder (Download as patch)" };
@@ -56,7 +58,7 @@ sealed class MainWindow : Window
         var form = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"),
             ColumnSpacing = 8,
             RowSpacing = 6,
         };
@@ -92,12 +94,28 @@ sealed class MainWindow : Window
         leanRow.Children.Add(leanButton);
         ToolTip.SetTip(leanButton, "Download only the Steam chunks that hold this build's cut content (files the newest build\n" +
             "does not have) and what those files reference, instead of the whole build.\n" +
+            "Blank or \"all\": every build's cut content in one run (the newest build's tables of contents are read once).\n" +
             "Needs patch-exporter.exe (Norftech HD2 Patch Exporter) in the same folder as BuildArchiver.");
         var browseList = new Button { Content = "Browse..." };
         var browsePatch = new Button { Content = "Browse..." };
         Row(5, "Lean download", leanRow);
-        Row(6, "Files", leanList, browseList);
-        Row(7, "As patch", leanPatch, browsePatch);
+        Row(6, "Size", leanEstimate);
+        Row(7, "Files", leanList, browseList);
+        Row(8, "As patch", leanPatch, browsePatch);
+        ToolTip.SetTip(leanEstimate, "From the size table (lean-sizes.tsv.gz next to BuildArchiver), measured on a full archive.\n" +
+            "Builds newer than the table are not in it. Parts several downloads share are counted again.");
+        void UpdateEstimate()
+        {
+            var b = leanBuild.Text?.Trim() ?? "";
+            leanEstimate.Text = leanSizes == null
+                ? "No size table next to BuildArchiver (lean-sizes.tsv.gz)."
+                : leanSizes.Estimate(b, LeanJob.IsAll(b), leanCut.IsChecked == true, !string.IsNullOrWhiteSpace(leanList.Text))
+                  ?? $"The size table does not know build \"{b}\".";
+        }
+        leanBuild.TextChanged += (_, _) => UpdateEstimate();
+        leanList.TextChanged += (_, _) => UpdateEstimate();
+        leanCut.IsCheckedChanged += (_, _) => UpdateEstimate();
+        UpdateEstimate();
         browseList.Click += async (_, _) =>
         {
             var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "List of files" });

@@ -65,6 +65,15 @@ those files, plus what they reference (materials, textures, skeletons, animation
   in the same folder as BuildArchiver. It knows the game's archive format; BuildArchiver
   knows Steam. BuildArchiver starts it and downloads whichever chunks it asks for.
 - **Build**: the build to take files from, as **Show builds** lists it (`2024-02-08`).
+  Leave it blank (or type `all`) for **every build's** cut content in one run: one sign-in,
+  oldest build first, the newest build's tables of contents read only once (its file list is
+  kept as `lean/files-of-<build>.ids.gz`, so a later run skips them too). A build that fails
+  is reported and the rest go on; run again to retry. Not with **As patch**.
+- **Size**: with `lean-sizes.tsv.gz` next to BuildArchiver (it ships in the release zip), the
+  window says about how much the download takes before you start: the build's tables of
+  contents, its cut content and what that uses, measured once on a full archive with
+  `patch-exporter sizes`. Builds newer than the table are not in it. The table holds sizes
+  and build names only, no game data.
 - **Cut content only**: take every file of that build the newest build no longer has.
   With a **Files** list as well (one `type:hash` or hash per line, or a cut-content list),
   only the listed cut files. Untick it to take the listed files whether cut or not.
@@ -90,7 +99,7 @@ will miss the rest. A later **Archive missing builds** completes it.
     BuildArchiver.Cli check    --store D:\archive --user STEAMNAME
     BuildArchiver.Cli archive  --store D:\archive --user STEAMNAME [--max-downloads 16] [--stop-after N]
     BuildArchiver.Cli verify   --store D:\archive [--build 2024-02-08] [--deep]
-    BuildArchiver.Cli lean     --store D:\lean --user STEAMNAME --build 2024-02-08 [--list FILE] [--no-cut]
+    BuildArchiver.Cli lean     --store D:\lean --user STEAMNAME --build 2024-02-08|all [--list FILE] [--no-cut]
                                [--patch-out D:\patches --patch 0]
 
 Run `BuildArchiver.Cli help` for all options.
@@ -113,6 +122,7 @@ Run `BuildArchiver.Cli help` for all options.
     index/<date>[_<hh-mm-ss>]_<branch>.json.gz   one index per build
     state.json, plan.json, walk.log      progress and log ("lean" in state.json lists lean builds)
     lean/<build>-files.txt               files a lean download picked
+    lean/files-of-<build>.ids.gz         the newest build's file list ("All builds" reads its tables of contents once)
 
 Chunks are named by the SHA-1 of their uncompressed contents, which is checked when they
 are stored. Each index is a JSON object with `date`, `branch`, `title`, `pairs` (depot and

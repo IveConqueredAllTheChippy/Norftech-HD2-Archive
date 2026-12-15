@@ -13,7 +13,7 @@ Usage:
   BuildArchiver.Cli archive --store DIR --user NAME [--import FILE] [--max-downloads N] [--stop-after N] [--no-check]
   BuildArchiver.Cli verify  --store DIR [--build DATE] [--deep]
   BuildArchiver.Cli selftest --store DIR --user NAME [--import FILE] [--sample N]
-  BuildArchiver.Cli lean    --store DIR --user NAME --build DATE [--list FILE] [--no-cut] [--against DATE]
+  BuildArchiver.Cli lean    --store DIR --user NAME --build DATE|all [--list FILE] [--no-cut] [--against DATE]
                             [--deps full|direct|none] [--patch-out DIR [--patch N | --loose]] [--patch-exporter EXE]
 
   builds   list the builds the store knows and which are archived
@@ -27,8 +27,11 @@ Usage:
            --list FILE narrows it to the listed files (type:hash, a hash, or a cut-content list);
            --no-cut takes the listed files whether cut or not. --patch-out also writes them as
            9ba626afa44a3aa3.patch_N (or a plain archive with --loose) for Filediver or modding.
+           --build all (or "") takes the cut content of every build in one run, reading the newest
+           build's tables of contents only once (not with --patch-out).
            Needs patch-exporter.exe (Norftech HD2 Patch Exporter) next to BuildArchiver.
            The build's file list goes into the store; a later "archive" run fetches the rest.
+           With lean-sizes.tsv.gz next to BuildArchiver it first says about how much it takes.
 
   --import FILE      a TimediversV2 manifests file (manifests\553850.json) to merge into the list
   --app ID           Steam app id (default 553850)
@@ -132,7 +135,7 @@ try
         }
         case "lean":
         {
-            leanSet.Build = build ?? throw new ArgumentException("lean needs --build");
+            leanSet.Build = build ?? throw new ArgumentException("lean needs --build (a build, or all)");
             if (string.IsNullOrWhiteSpace(s.User) && leanSet.FromStore == null)
                 throw new ArgumentException("lean needs --user");
             using var cts = new CancellationTokenSource();

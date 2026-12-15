@@ -75,7 +75,8 @@ public sealed class StoreChunkSource : ILeanChunkSource
 /// <summary>What a lean download takes. Defaults: the build's cut content, with dependencies.</summary>
 public sealed class LeanSettings
 {
-    /// <summary>The build to take files from, as the build list shows it ("2024-02-08", "2025-12-02 prod_slim").</summary>
+    /// <summary>The build to take files from, as the build list shows it ("2024-02-08", "2025-12-02 prod_slim").
+    /// Blank or "all": the cut content of every build of the list, one after another (see <see cref="LeanJob.IsAll"/>).</summary>
     public string Build { get; set; } = "";
     /// <summary>Take the build's cut content: every file the <see cref="Against"/> build does not have.</summary>
     public bool Cut { get; set; } = true;
@@ -126,6 +127,9 @@ public sealed class LeanJob
     /// <summary>The build label patch-exporter uses for a planned build.</summary>
     public static string Label(PlannedBuild b) => b.Branch == BuildList.MainBranch ? b.Date : $"{b.Date} {b.Branch}";
 
+    /// <summary>Whether a build box means every build: blank or "all".</summary>
+    public static bool IsAll(string? build) => string.IsNullOrWhiteSpace(build) || build.Trim().Equals("all", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Finds one build of the plan by its label or the start of it ("2024-02-08", "2025-12").</summary>
     public static PlannedBuild Find(IReadOnlyList<PlannedBuild> plan, string want)
     {
@@ -167,8 +171,11 @@ public sealed class LeanJob
     {
         if (string.IsNullOrWhiteSpace(s.Store))
             throw new ArgumentException("No store folder given.");
-        if (string.IsNullOrWhiteSpace(l.Build))
-            throw new ArgumentException("No build given.");
+        bool all = IsAll(l.Build);
+        if (all && !l.Cut)
+            throw new ArgumentException("All builds takes each build's cut content: tick \"Cut content only\" or name one build.");
+        if (all && !string.IsNullOrWhiteSpace(l.PatchOut))
+            throw new ArgumentException("All builds downloads only; to write a patch, name one build (or use Filediver's cut content downloads).");
         if (!l.Cut && string.IsNullOrWhiteSpace(l.ListFile))
             throw new ArgumentException("Nothing to download: choose cut content and/or give a list of files.");
         if (l.ListFile != null && !File.Exists(l.ListFile))
@@ -180,20 +187,30 @@ public sealed class LeanJob
         var plan = job.Plan(job.LoadList());
         if (plan.Count == 0)
             throw new ArgumentException("The build list is empty. Import a TimediversV2 manifests file first.");
-        var build = Find(plan, l.Build);
-        var builds = new List<PlannedBuild> { build };
         PlannedBuild? against = null;
         if (l.Cut)
-        {
             against = string.IsNullOrWhiteSpace(l.Against) ? plan[^1] : Find(plan, l.Against);
-            if (against.Key == build.Key)
-                throw new ArgumentException($"{Label(build)} is the build cut content is measured against; pick an older build.");
-            builds.Add(against);
+        List<PlannedBuild> targets;
+        if (all)
+            targets = plan.Where(b => b.Key != against!.Key).ToList();
+        else
+        {
+            var one = Find(plan, l.Build);
+            if (against != null && against.Key == one.Key)
+                throw new ArgumentException($"{Label(one)} is the build cut content is measured against; pick an older build.");
+            targets = new List<PlannedBuild> { one };
         }
+        if (targets.Count == 0)
+            throw new ArgumentException("The list has no build older than the one cut content is measured against.");
+        var builds = new List<PlannedBuild>(targets);
+        if (against != null)
+            builds.Add(against);
 
         var store = ChunkStore.Open(s.Store);
-        Say($"Lean download of {Label(build)}" + (against != null ? $": cut content (files {Label(against)} does not have)" : "") +
+        Say($"Lean download of {(all ? $"all {targets.Count} builds" : Label(targets[0]))}" + (against != null ? $": cut content (files {Label(against)} does not have)" : "") +
             (l.ListFile != null ? $", files listed in {Path.GetFileName(l.ListFile)}" : "") + $", dependencies: {l.Deps}.");
+        if (LeanSizes.LoadShipped()?.Estimate(Label(targets[0]), all, l.Cut, l.ListFile != null) is { } estimate)
+            Say("Size table: " + estimate);
         SteamSession? steam = null;
         ILeanChunkSource lean;
         if (!string.IsNullOrWhiteSpace(l.FromStore))
@@ -213,7 +230,9 @@ public sealed class LeanJob
         }
         try
         {
-            return await RunWithAsync(store, exporter, build, against, lean, ct);
+            if (!all)
+                return await RunWithAsync(store, exporter, targets[0], against, null, lean, ct);
+            return await RunAllAsync(store, exporter, targets, against!, lean, ct);
         }
         finally
         {
@@ -223,24 +242,58 @@ public sealed class LeanJob
         }
     }
 
-    async Task<bool> RunWithAsync(ChunkStore store, string exporter, PlannedBuild build, PlannedBuild? against, ILeanChunkSource lean, CancellationToken ct)
+    static string Stem(PlannedBuild b) => Label(b).Replace(' ', '_').Replace(':', '-');
+
+    /// <summary>
+    /// Every build's cut content, oldest first, in one sign-in. The first run reads the newest
+    /// build's tables of contents and keeps its file list in the store (lean\files-of-BUILD.ids.gz);
+    /// the others take it from there, so those are read once (and not again on a later run).
+    /// A build that fails is reported and the rest go on.
+    /// </summary>
+    async Task<bool> RunAllAsync(ChunkStore store, string exporter, List<PlannedBuild> targets, PlannedBuild against, ILeanChunkSource lean, CancellationToken ct)
     {
         var outDir = Path.Combine(s.Store, "lean");
         Directory.CreateDirectory(outDir);
-        var stem = Label(build).Replace(' ', '_').Replace(':', '-');
+        var ids = Path.Combine(outDir, $"files-of-{Stem(against)}.ids.gz");
+        var watch = Stopwatch.StartNew();
+        var failed = new List<string>();
+        for (int i = 0; i < targets.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var b = targets[i];
+            Say($"Build {i + 1} of {targets.Count}: {Label(b)}");
+            var extra = File.Exists(ids)
+                ? new List<string> { "-against-ids", ids, "-empty-ok" }
+                : new List<string> { "-against-ids-out", ids, "-empty-ok" };
+            if (!await RunWithAsync(store, exporter, b, against, extra, lean, ct))
+                failed.Add(Label(b));
+        }
+        Say($"All builds done in {watch.Elapsed:hh\\:mm\\:ss}: downloaded {lean.ChunksDownloaded:N0} chunks, {lean.BytesDownloaded / 1048576.0:F1} MiB; " +
+            $"{targets.Count - failed.Count} of {targets.Count} builds." + (failed.Count > 0 ? $" Failed: {string.Join(", ", failed)} (run again to retry them)." : ""));
+        return failed.Count == 0;
+    }
+
+    async Task<bool> RunWithAsync(ChunkStore store, string exporter, PlannedBuild build, PlannedBuild? against, List<string>? extraArgs, ILeanChunkSource lean, CancellationToken ct)
+    {
+        var outDir = Path.Combine(s.Store, "lean");
+        Directory.CreateDirectory(outDir);
+        var stem = Stem(build);
         var listOut = Path.Combine(outDir, stem + "-files.txt");
         var args = new List<string> { "lean", "-source", s.Store, "-build", Label(build), "-deps", l.Deps, "-fetch", "stdio", "-list-out", listOut };
         if (against != null)
             args.AddRange(new[] { "-cut", "-against", Label(against) });
+        if (extraArgs != null)
+            args.AddRange(extraArgs);
         if (l.ListFile != null)
             args.AddRange(new[] { "-list", Path.GetFullPath(l.ListFile) });
 
         var watch = Stopwatch.StartNew();
+        long chunks0 = lean.ChunksDownloaded, bytes0 = lean.BytesDownloaded;
         var result = await RunExporterAsync(exporter, args, lean, ct);
         if (result == null)
             return false;
-        Say($"Lean download done in {watch.Elapsed:hh\\:mm\\:ss}: downloaded {lean.ChunksDownloaded:N0} chunks, " +
-            $"{lean.BytesDownloaded / 1048576.0:F1} MiB (the whole build is {result["build_bytes"]?.GetValue<long>() / 1073741824.0:F1} GiB).");
+        Say($"Lean download done in {watch.Elapsed:hh\\:mm\\:ss}: downloaded {lean.ChunksDownloaded - chunks0:N0} chunks, " +
+            $"{(lean.BytesDownloaded - bytes0) / 1048576.0:F1} MiB (the whole build is {result["build_bytes"]?.GetValue<long>() / 1073741824.0:F1} GiB).");
         Say($"{result["files"]} files ({result["asked_files"]} asked for, the rest referenced), " +
             $"{result["file_bytes"]?.GetValue<long>() / 1048576.0:F1} MiB of game files. List: {listOut}");
         if (result["missing"] is JsonArray missing && missing.Count > 0)

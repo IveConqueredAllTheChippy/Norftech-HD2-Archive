@@ -269,4 +269,37 @@ public class SafetyAndLeanTests
         Assert.Throws<ArgumentException>(() => LeanJob.Find(plan, "2024-02"));
         Assert.Throws<ArgumentException>(() => LeanJob.Find(plan, "2023"));
     }
+
+    [Fact]
+    public void BlankOrAllMeansEveryBuild()
+    {
+        Assert.True(LeanJob.IsAll(""));
+        Assert.True(LeanJob.IsAll("  "));
+        Assert.True(LeanJob.IsAll(null));
+        Assert.True(LeanJob.IsAll("ALL"));
+        Assert.False(LeanJob.IsAll("2024-02-08"));
+    }
+
+    [Fact]
+    public void SizeTableGivesEstimates()
+    {
+        var t = LeanSizes.Parse(new StringReader(
+            "# comment\n" +
+            "against\t2026-12-08\t1677721600\n" +
+            "build\t2024-02-08\t706740224\t37748736\t10587\t419430400\t75484122931\n" +
+            "file\t2024-02-08\t7b4ef100dd15330e\te0a48d0be9a7453f\t21600000\t100000\n" +
+            "build\t2025-12-05 prod_slim\t1677721600\t36700160\t618\t52428800\t80000000000\n" +
+            "all\t3\t3000000000\t70000000\t900000000\n"));
+        Assert.Equal("2026-12-08", t.Against);
+        Assert.Equal(2, t.Builds.Count);
+        Assert.Equal(10587, t.Builds["2024-02-08"].CutFiles);
+        var one = t.Estimate("2024-02-08", all: false, cut: true, list: false)!;
+        Assert.Contains("about 2.6 GiB", one); // 674 + 36 + 400 + 1600 MiB
+        Assert.Contains("10,587 cut files", one.Replace('\u00a0', ','));
+        Assert.Contains("prod_slim", t.Estimate("2025-12-05_prod_slim", false, true, false));
+        Assert.Contains("prod_slim", t.Estimate("2025-12", false, true, false));
+        Assert.Null(t.Estimate("2023-01-01", false, true, false));
+        Assert.Contains("at least", t.Estimate("2024-02-08", false, true, list: true));
+        Assert.Contains("All builds: about 3.7 GiB", t.Estimate("", all: true, cut: true, list: false));
+    }
 }
