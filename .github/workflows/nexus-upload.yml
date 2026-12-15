@@ -3,8 +3,7 @@ name: Upload to Nexus Mods
 # Sends a release's download to its existing Nexus Mods page as a new version of the same file.
 # Nexus page: https://www.nexusmods.com/helldivers2/mods/19704
 # Does nothing until the repository has the secret NEXUS_API_KEY (https://www.nexusmods.com/settings/api-keys).
-# The main file's id is not known yet: set the variable NEXUS_FILE_ID (Manage Files > edit, or Files tab >
-# Advanced); until then only the companion file below is uploaded. NEXUS_MOD_ID overrides the mod id.
+# Main file 77286; the variables NEXUS_MOD_ID / NEXUS_FILE_ID override the ids.
 # BuildArchiver-Cli-windows.zip also goes to the companion-mode optional file on the Filediver page
 # (mods/19703, file 77284; variable NEXUS_COMPANION_FILE_ID overrides), leaving that page's version alone.
 # Runs when a release is published (drafts and pre-releases are skipped) or by hand from the Actions tab.
@@ -45,11 +44,11 @@ jobs:
           echo "file=$file" >> "$GITHUB_OUTPUT"
           echo "version=$(echo "$TAG" | sed -E 's/^.*_v//')" >> "$GITHUB_OUTPUT"
       - name: Upload to Nexus Mods
-        if: ${{ steps.get.outputs.file != '' && vars.NEXUS_FILE_ID != '' }}
+        if: ${{ steps.get.outputs.file != '' }}
         uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
         with:
           api_key: ${{ secrets.NEXUS_API_KEY }}
-          file_id: ${{ vars.NEXUS_FILE_ID }}
+          file_id: ${{ vars.NEXUS_FILE_ID || '77286' }}
           mod_id: ${{ vars.NEXUS_MOD_ID || '19704' }}
           filename: ${{ steps.get.outputs.file }}
           version: ${{ steps.get.outputs.version }}
